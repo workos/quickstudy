@@ -91,6 +91,28 @@ export function AttemptView({ runId, attemptId, artifact, lines }: AttemptViewPr
           ))}
         </div>
       )}
+      {attempt.scoring && (
+        <div className="card">
+          <div className="head"><h3>Rubric score · {attempt.scoring.rubric}</h3></div>
+          <div className="body">
+            {attempt.scoring.score === null ? <p>Unscored · {attempt.scoring.reason}</p> : (
+              <>
+                <p>{(attempt.scoring.score * 100).toFixed(1)}% · rubric {attempt.scoring.passed ? "pass" : "fail"} · threshold {attempt.scoring.threshold * 100}%</p>
+                {attempt.scoring.failedRequired.length > 0 && <p>Required checks failed · {attempt.scoring.failedRequired.join(", ")}</p>}
+                <table className="data">
+                  <thead><tr><th>Dimension</th><th>Score</th><th>Weight</th><th>Contribution</th></tr></thead>
+                  <tbody>{attempt.scoring.dimensions.map((dimension) => (
+                    <tr key={dimension.id} title={dimension.checks.join(", ")}>
+                      <td>{dimension.id}</td><td>{(dimension.score * 100).toFixed(1)}%</td>
+                      <td>{dimension.weight}</td><td>{(dimension.contribution * 100).toFixed(1)} pp</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </>
+            )}
+          </div>
+        </div>
+      )}
       <AttemptSurfaceUsage treatment={attempt.treatment} usage={attempt.surface_usage} />
       {artifact === "transcript" ? <TranscriptViewer text={text} lines={lines} /> : <DiffViewer text={text} lines={lines} />}
     </div>

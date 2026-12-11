@@ -25,7 +25,7 @@
 // Type-only imports — erased at compile time, so this module stays pure for
 // the browser bundle (report.ts itself imports node:fs and must never load).
 import type { DiagnosisJson } from "./diagnose/types.ts";
-import type { CheckResult } from "./evals/types.ts";
+import type { CheckResult, EvalScoring } from "./evals/types.ts";
 import type { ComparisonGroup } from "./experiments/groups.ts";
 import type { RunManifest } from "./manifest.ts";
 import type { ReportJson } from "./report/report.ts";
@@ -75,6 +75,7 @@ export interface DataAttempt {
   passed: boolean | null;
   /** Named check results; null unless the attempt completed. */
   checks: CheckResult[] | null;
+  scoring?: EvalScoring;
   /** Experiment metadata joined at export time (manifest + run config). */
   treatment: string | null;
   comparison_group: string | null;

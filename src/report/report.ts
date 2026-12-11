@@ -164,6 +164,15 @@ export interface ReportCheck {
   kind: string | null;
 }
 
+export interface ReportScore {
+  rubric: string;
+  mean: number | null;
+  scored: number;
+  unscored: number;
+  passed: number;
+  dimensions: Array<{ id: string; mean: number; scored: number }>;
+}
+
 /** One eval × experiment aggregation. Pairs with zero attempts are ABSENT, never 0%. */
 export interface ReportPair {
   eval_id: string;
@@ -178,6 +187,7 @@ export interface ReportPair {
   scored: number;
   /** passed / scored; null when nothing was scored (never 0-by-default). */
   pass_rate: number | null;
+  scoring?: ReportScore[];
   /**
    * pass@k / pass^k for every k from 1 to scored — per-k restatements of the
    * same counts (see pass-at-k.ts), empty when nothing was scored. Optional
@@ -326,8 +336,49 @@ export interface ReportJson {
 
 const USAGE_VALUE_CAP = 20;
 
-export function collectPairs(attempts: AttemptRecord[]): ReportPair[] {
-  const pairs = new Map<string, { pair: ReportPair; checks: Map<string, { passed: number; total: number; graded: boolean; kind: string | null }>; outcomes: Set<boolean> }>();
+type PairAttempt = Pick<AttemptRecord, "evalId" | "experimentId" | "suite" | "status" | "result">;
+
+function summarizeScores(attempts: PairAttempt[]): ReportScore[] {
+  const rubrics = new Map<string, {
+    sum: number; scored: number; unscored: number; passed: number;
+    dimensions: Map<string, { sum: number; scored: number }>;
+  }>();
+  for (const attempt of attempts) {
+    const scoring = attempt.result?.scoring;
+    if (attempt.status !== "completed" || !scoring) continue;
+    let tally = rubrics.get(scoring.rubric);
+    if (!tally) {
+      tally = { sum: 0, scored: 0, unscored: 0, passed: 0, dimensions: new Map() };
+      rubrics.set(scoring.rubric, tally);
+    }
+    if (scoring.score === null) {
+      tally.unscored += 1;
+      continue;
+    }
+    tally.sum += scoring.score;
+    tally.scored += 1;
+    if (scoring.passed) tally.passed += 1;
+    for (const dimension of scoring.dimensions) {
+      const count = tally.dimensions.get(dimension.id) ?? { sum: 0, scored: 0 };
+      count.sum += dimension.score;
+      count.scored += 1;
+      tally.dimensions.set(dimension.id, count);
+    }
+  }
+  return [...rubrics].map(([rubric, tally]) => ({
+    rubric,
+    mean: tally.scored ? tally.sum / tally.scored : null,
+    scored: tally.scored,
+    unscored: tally.unscored,
+    passed: tally.passed,
+    dimensions: [...tally.dimensions].map(([id, count]) => ({
+      id, mean: count.sum / count.scored, scored: count.scored,
+    })),
+  }));
+}
+
+export function collectPairs(attempts: PairAttempt[]): ReportPair[] {
+  const pairs = new Map<string, { pair: ReportPair; checks: Map<string, { passed: number; total: number; graded: boolean; kind: string | null }>; outcomes: Set<boolean>; attempts: PairAttempt[] }>();
   for (const attempt of attempts) {
     const key = `${attempt.evalId}|${attempt.experimentId}`;
     let entry = pairs.get(key);
@@ -350,9 +401,11 @@ export function collectPairs(attempts: AttemptRecord[]): ReportPair[] {
         },
         checks: new Map(),
         outcomes: new Set(),
+        attempts: [],
       };
       pairs.set(key, entry);
     }
+    entry.attempts.push(attempt);
     entry.pair.total += 1;
     if (attempt.status === "incomplete") entry.pair.incomplete += 1;
     else if (attempt.status === "error") entry.pair.errors += 1;
@@ -374,7 +427,9 @@ export function collectPairs(attempts: AttemptRecord[]): ReportPair[] {
   }
 
   const result: ReportPair[] = [];
-  for (const { pair, checks, outcomes } of pairs.values()) {
+  for (const { pair, checks, outcomes, attempts: pairAttempts } of pairs.values()) {
+    const scoring = summarizeScores(pairAttempts);
+    if (scoring.length > 0) pair.scoring = scoring;
     pair.scored = pair.passed + pair.failed;
     pair.pass_rate = pair.scored > 0 ? pair.passed / pair.scored : null;
     pair.pass_at_k = collectPassAtK(pair.passed, pair.scored);
@@ -822,6 +877,12 @@ export function renderReportText(report: ReportJson): string {
         `${pair.errors > 0 ? `, ${pair.errors} errored` : ""}` +
         `${pair.flaky ? ", trials disagreed" : ""})`,
     );
+    for (const scoring of pair.scoring ?? []) {
+      lines.push(`    rubric ${scoring.rubric}: ${pct(scoring.mean)} mean, ${scoring.passed}/${scoring.scored} rubric passes, ${scoring.unscored} unscored`);
+      for (const dimension of scoring.dimensions) {
+        lines.push(`      ${dimension.id}: ${pct(dimension.mean)} mean (n=${dimension.scored})`);
+      }
+    }
     const kEntries = displayPassAtK(pair.pass_at_k);
     if (kEntries.length > 0) {
       lines.push(

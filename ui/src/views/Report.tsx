@@ -275,6 +275,15 @@ export function Report({ meta, runId }: ReportProps): ReactNode {
                   </td>
                   <td>
                     <strong>{pct(pair.pass_rate)}</strong>
+                    {(pair.scoring ?? []).map((scoring) => (
+                      <details key={scoring.rubric}>
+                        <summary>{pct(scoring.mean)} mean score ({scoring.rubric})</summary>
+                        <div>{scoring.passed}/{scoring.scored} rubric passes · {scoring.unscored} unscored</div>
+                        {scoring.dimensions.map((dimension) => (
+                          <div key={dimension.id}>{dimension.id} {pct(dimension.mean)} (n={dimension.scored})</div>
+                        ))}
+                      </details>
+                    ))}
                   </td>
                   <td>
                     {pair.passed}/{pair.scored}

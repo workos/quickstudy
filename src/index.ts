@@ -11,6 +11,8 @@ export type {
   EvalExecResult,
   EvalMetadata,
   EvalResult,
+  EvalScoring,
+  ScoreDimension,
   EvalScorer,
   EvalSuite,
   EvidenceReference,
