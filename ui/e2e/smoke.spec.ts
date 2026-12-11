@@ -69,7 +69,7 @@ test.describe("served mode: three routes render with data", () => {
     await expect(page.getByTestId("cell-auth-nextjs-claude-docs")).toBeVisible();
     await expect(page.getByTestId("cell-auth-rails-claude-mcp")).toBeVisible();
     await expect(page.getByTestId("cell-auth-django-codex-cli")).toBeVisible();
-    await expect(page.locator(".kpi-row")).toContainText("Overall official pass rate");
+    await expect(page.locator(".kpi-row")).toContainText("Overall official passes/scored");
     await expect(page.getByRole("link", { name: "Matrix" })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("link", { name: "Compare" })).not.toHaveAttribute("aria-current", "page");
     // The suite toggle renders (the sweep seeds a regression eval) and
@@ -120,8 +120,9 @@ test.describe("served mode: three routes render with data", () => {
     // claude: compared — raw counts per arm, no intervals anywhere.
     const claudeTable = page.getByTestId("group-table-claude");
     await expect(claudeTable).toBeVisible();
-    await expect(page.getByTestId("arm-auth-nextjs-claude-docs")).toContainText("3/3");
-    await expect(page.getByTestId("arm-auth-nextjs-claude-mcp")).toContainText("0/3");
+    await expect(page.getByTestId("arm-auth-nextjs-claude-docs")).toHaveText("3/3");
+    await expect(page.getByTestId("arm-auth-nextjs-claude-mcp")).toHaveText("0/3");
+    await expect(page.getByText("Raw passed/scored counts per arm.", { exact: false })).toBeVisible();
 
     // codex: withheld — the component diff names the mismatched model, and
     // no comparison table renders.
@@ -142,7 +143,8 @@ test.describe("served mode: three routes render with data", () => {
     await expect(notice).toContainText("this run: 1");
     await expect(notice).toContainText("not comparable");
     // Counts stay listed.
-    await expect(page.getByTestId("arm-auth-nextjs-claude-docs")).toContainText("1/1");
+    await expect(page.getByTestId("arm-auth-nextjs-claude-docs")).toHaveText("1/1");
+    await expect(page.getByTestId("arm-auth-nextjs-claude-mcp")).toHaveText("0/1");
   });
 
   test("report renders totals, per-pair rates, groups, and methodology", async ({ page }) => {
@@ -166,6 +168,7 @@ test.describe("served mode: three routes render with data", () => {
     await page.goto(`/site/index.html#/report/${n1}`);
     await expect(page.getByTestId("report-view")).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Weighted score", exact: true })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Official passes/scored", exact: true })).toBeVisible();
 
     for (const [arm, score, official] of [
       ["claude-docs", "90%", "1/1"],
@@ -524,7 +527,7 @@ test.describe("offline file:// mode", () => {
 
     await expect(page.getByTestId("matrix-view")).toBeVisible();
     await expect(page.getByTestId("cell-auth-nextjs-claude-docs")).toBeVisible();
-    await expect(page.locator(".kpi-row")).toContainText("Overall official pass rate");
+    await expect(page.locator(".kpi-row")).toContainText("Overall official passes/scored");
   });
 
   test("report + compare also work offline (inline index)", async ({ page }) => {

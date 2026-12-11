@@ -230,7 +230,7 @@ export function Report({ meta, runId }: ReportProps): ReactNode {
           </div>
         </div>
         <div className="kpi">
-          <div className="kpi-label">Overall official pass rate</div>
+          <div className="kpi-label">Overall official passes/scored</div>
           <div className="kpi-val">{fmtPassCount(value.totals.passed, scored)}</div>
           <div className="kpi-meta">{scored} scored attempt(s)</div>
         </div>
@@ -272,7 +272,7 @@ export function Report({ meta, runId }: ReportProps): ReactNode {
                 <th>eval</th>
                 <th>experiment</th>
                 {showWeighted && <th>Weighted score</th>}
-                <th>Official pass rate</th>
+                <th>Official passes/scored</th>
                 {multiTrial && (
                   <th title="pass@k: fraction of size-k subsets of the scored trials with ≥1 pass; pass^k: (passed/scored)^k">
                     pass@k / pass^k

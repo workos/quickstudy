@@ -102,7 +102,7 @@ export function AttemptView({ runId, attemptId, artifact, lines }: AttemptViewPr
           </div>
           <div className="body">
             <p>
-              Official pass rate{" "}
+              Official passes/scored{" "}
               <strong data-testid="attempt-official-pass">
                 {fmtPassCount(attempt.passed === true ? 1 : 0, attempt.status === "completed" ? 1 : 0)}
               </strong>

@@ -87,7 +87,7 @@ export function Leaderboard({ report, runId }: LeaderboardProps): ReactNode {
               {gated && <th>Gate</th>}
               {gated && <th>Cost/pass</th>}
               {gated && <th>Time/pass</th>}
-              <th>Official pass rate (all · discriminating)</th>
+              <th>Official passes/scored (all · discriminating)</th>
               <th>Agent time (median)</th>
               <th>Tokens/run (in)</th>
               <th>Cost/run</th>

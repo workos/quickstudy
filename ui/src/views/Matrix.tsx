@@ -317,7 +317,7 @@ function DrillDown({
           </div>
         ))}
         <p className="sub">
-          Official pass rate <strong data-testid="drill-official-pass">{fmtPassCount(result?.passed ?? 0, result?.scored ?? 0)}</strong>
+          Official passes/scored <strong data-testid="drill-official-pass">{fmtPassCount(result?.passed ?? 0, result?.scored ?? 0)}</strong>
           {" · "}{relevant.length} {relevant.length === 1 ? "attempt" : "attempts"}
         </p>
         {relevant.length === 0 && <div className="viewer-note">No attempts in this cell.</div>}
@@ -472,7 +472,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
         <div>
           <h1>Eval × experiment matrix</h1>
           <p className="sub">
-            Cells show the weighted score (%) and official passes/scored trials. Select a cell for attempt evidence.
+            Cells show the weighted score (%) and official passes/scored trials. A dash marks an unavailable value. Select a cell for attempt evidence.
           </p>
         </div>
         <div className="controls">
@@ -524,7 +524,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
 
       <div className="kpi-row">
         <div className="kpi">
-          <div className="kpi-label">Overall official pass rate{suites.length > 1 ? " (all suites)" : ""}</div>
+          <div className="kpi-label">Overall official passes/scored{suites.length > 1 ? " (all suites)" : ""}</div>
           <div className="kpi-val">{fmtPassCount(totals.passed, scored)}</div>
           <div className="kpi-meta">
             <StatBadge tone="green">{totals.passed} passed</StatBadge> <StatBadge tone="red">{totals.failed} failed</StatBadge>{" "}
