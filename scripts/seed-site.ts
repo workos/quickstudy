@@ -316,6 +316,9 @@ export function seedSite(root: string): SeedSiteResult {
   const n1 = seedRun({
     dbPath, resultsDir, trials: 1, idSalt: "n1", startedAt: N1_STARTED_AT,
     scoringFor({ evalId, experimentId }): EvalScoring | undefined {
+      if (evalId === "auth-rails" && experimentId === "claude-mcp") {
+        return { rubric: "example-v1", threshold: 0.6, score: null, reason: "Fixture evidence unavailable" };
+      }
       if (evalId !== "auth-nextjs") return undefined;
       const score = N1_EXAMPLE_SCORES.get(experimentId);
       if (score === undefined) return undefined;

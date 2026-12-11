@@ -108,8 +108,13 @@ function buildCells(attempts: DataAttempt[], expectedTrials: number): HeatCell[]
     const outcomes = new Set(completed.map((attempt) => attempt.passed === true));
     const checks = countGradedChecks(completed.flatMap((attempt) => attempt.checks ?? []));
     const byRubric = new Map<string, { sum: number; count: number }>();
+    let unscored = 0;
     for (const { scoring } of completed) {
-      if (scoring == null || scoring.score === null) continue;
+      if (scoring == null) continue;
+      if (scoring.score === null) {
+        unscored += 1;
+        continue;
+      }
       const tally = byRubric.get(scoring.rubric) ?? { sum: 0, count: 0 };
       tally.sum += scoring.score;
       tally.count += 1;
@@ -123,6 +128,7 @@ function buildCells(attempts: DataAttempt[], expectedTrials: number): HeatCell[]
       experimentId: first.experiment_id,
       rate: scored > 0 ? passed / scored : null,
       weightedScores,
+      unscored,
       passed,
       scored,
       flaky: outcomes.size > 1,

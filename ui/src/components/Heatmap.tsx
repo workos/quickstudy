@@ -28,6 +28,8 @@ export interface HeatCell {
   /** null = nothing scored (no attempts, or all incomplete/errored). */
   rate: number | null;
   weightedScores: { rubric: string; mean: number; count: number }[];
+  /** Completed trials that explicitly reported unavailable rubric evidence. */
+  unscored: number;
   passed: number;
   scored: number;
   flaky: boolean;
@@ -169,13 +171,18 @@ export function Heatmap({ cells, rows, columns, onCellClick, band }: HeatmapProp
                 const officialRate = formatRate(cell.rate);
                 const weighted = cell.weightedScores.map(({ rubric, mean, count }) => ({
                   rubric,
+                  count,
                   value: `${Number((mean * 100).toFixed(1))}%`,
                   label: cell.weightedScores.length > 1 ? `Weighted score (${rubric})` : "Weighted score",
                   title: `${rubric} · ${count} of ${cell.scored} completed trials have a score for this rubric`,
                 }));
+                const weightedUnavailable = weighted.length === 0 && cell.unscored > 0;
                 const accessibleLabel =
                   `${cell.evalId}, ${cell.experimentId}, ` +
-                  weighted.map(({ label, value }) => `${label} ${value}, `).join("") +
+                  weighted.map(({ label, value, count }) =>
+                    `${label} ${value}${count < cell.scored ? ` from ${count} of ${cell.scored} completed trials` : ""}, `,
+                  ).join("") +
+                  (weightedUnavailable ? "Weighted score unavailable, " : "") +
                   `Official pass rate ${officialRate}, ` +
                   `${cell.passed} of ${cell.scored} scored passed` +
                   `${cell.checks ? `; ${cell.checks.passed} of ${cell.checks.total} checks passed` : ""}` +
@@ -198,10 +205,11 @@ export function Heatmap({ cells, rows, columns, onCellClick, band }: HeatmapProp
                       onClick={() => onCellClick(cell)}
                     >
                       {cell.flaky && <span className="flaky-marker" title="flaky: trials disagreed" aria-hidden="true" />}
-                      {weighted.map(({ rubric, value, label, title }) => (
+                      {weighted.map(({ rubric, value, label, title, count }) => (
                         <span key={rubric} title={title}>
                           <span className="cell-rate">{value}</span>
                           <span className="cell-label">{label}</span>
+                          {count < cell.scored && <span className="cell-sub">{count}/{cell.scored} trials with a score</span>}
                         </span>
                       ))}
                       {weighted.length > 0 ? (
@@ -211,6 +219,11 @@ export function Heatmap({ cells, rows, columns, onCellClick, band }: HeatmapProp
                           <span className="cell-rate">{officialRate}</span>
                           <span className="cell-label">Official pass rate</span>
                         </>
+                      )}
+                      {weightedUnavailable && (
+                        <span className="cell-label" title={`${cell.unscored} of ${cell.scored} completed trials reported an unavailable score`}>
+                          Weighted score —
+                        </span>
                       )}
                       <span className="cell-sub">
                         {cell.passed}/{cell.scored}

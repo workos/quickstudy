@@ -177,6 +177,11 @@ test.describe("matrix cell states + drill-down", () => {
       await expect(cell.getByText(`Official pass rate ${rate}%`, { exact: true })).toBeVisible();
     }
 
+    const unavailable = page.getByTestId("cell-auth-rails-claude-mcp");
+    await expect(unavailable.locator(".cell-rate")).toHaveText("0%");
+    await expect(unavailable.getByText("Weighted score —", { exact: true })).toBeVisible();
+    await expect(unavailable.getByText("Official pass rate", { exact: true })).toBeVisible();
+
     const unweighted = page.getByTestId("cell-auth-rails-claude-docs");
     await expect(unweighted.locator(".cell-rate")).toHaveText("100%");
     await expect(unweighted).toContainText("Official pass rate");
