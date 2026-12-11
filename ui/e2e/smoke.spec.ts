@@ -17,6 +17,7 @@ import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ReportJson, ReportPair } from "../../src/report/report.ts";
 
 const E2E_DIR = dirname(fileURLToPath(import.meta.url));
 const SITE_DIR = join(E2E_DIR, ".fixtures", "site");
@@ -99,6 +100,89 @@ test.describe("served mode: three routes render with data", () => {
     await expect(first.getByTestId("leaderboard-pass")).toHaveText("9/12 · 9/12");
     await expect(first.getByTestId("leaderboard-cost")).toContainText("12/12 reported");
     await expect(page.getByTestId("leaderboard-row-codex-cli").getByTestId("leaderboard-cost")).toContainText("8/9 reported");
+  });
+
+  test("leaderboard shows weighted-score coverage for legacy and partially scored arms", async ({ page }) => {
+    const { n1 } = runIds();
+    await page.goto(`/site/index.html#/run/${n1}`);
+    const board = page.getByTestId("leaderboard");
+    await expect(board.getByRole("columnheader", { name: "Mean weighted score" })).toBeVisible();
+
+    const partial = board.getByTestId("leaderboard-row-claude-docs").getByTestId("leaderboard-weighted-score");
+    await expect(partial).toContainText("90%");
+    await expect(partial).toContainText("1/3 scored");
+
+    // A completed trial with an explicit null score still counts toward eligibility.
+    const withUnavailable = board.getByTestId("leaderboard-row-claude-mcp").getByTestId("leaderboard-weighted-score");
+    await expect(withUnavailable).toContainText("30%");
+    await expect(withUnavailable).toContainText("1/3 scored");
+
+    const missing = board.getByTestId("leaderboard-row-codex-docs").getByTestId("leaderboard-weighted-score");
+    await expect(missing).toContainText("—");
+    await expect(missing).toContainText("0/3 scored");
+  });
+
+  test("leaderboard weights headline scores by scored trials and keeps controls separate", async ({ page }) => {
+    const { sweep } = runIds();
+    const report = JSON.parse(readFileSync(join(SITE_DIR, "data", "runs", sweep, "report.json"), "utf8")) as ReportJson;
+    const withScore = (pair: ReportPair, mean: number, scored = pair.scored): ReportPair => ({
+      ...pair,
+      scoring: [{
+        rubric: "example-v1", mean, scored, unscored: pair.scored - scored,
+        passed: mean >= 0.6 ? scored : 0, dimensions: [],
+      }],
+    });
+
+    report.pairs = report.pairs.map((pair) => {
+      if (pair.experiment_id === "claude-docs") {
+        if (pair.eval_id === "auth-nextjs") return withScore(pair, 0.8, 2);
+        if (pair.suite === "regression") return withScore(pair, 0.2, 1);
+      }
+      if (pair.experiment_id === "claude-mcp") return withScore(pair, 1);
+      if (pair.experiment_id === "codex-cli") return withScore(pair, 0.75);
+      if (pair.experiment_id === "codex-mcp") return withScore(pair, 0);
+      return pair;
+    });
+    const benchmark = report.pairs.find((pair) => pair.eval_id === "auth-nextjs" && pair.experiment_id === "claude-docs");
+    if (!benchmark) throw new Error("fixture invariant broken: no claude-docs/auth-nextjs pair");
+    report.pairs.push(withScore({ ...benchmark, eval_id: "example-smoke", suite: "smoke" }, 1));
+
+    for (const experiment of report.experiments) {
+      if (experiment.experiment_id === "codex-cli") experiment.role = "positive-control";
+      if (experiment.experiment_id === "codex-mcp") experiment.role = "negative-control";
+    }
+
+    await page.route(`**/runs/${sweep}/snapshots/*/report.json`, (route) => route.fulfill({ json: report }));
+    await page.goto(`/site-hosted/index.html#/run/${sweep}`);
+    const board = page.getByTestId("leaderboard");
+    const docs = board.getByTestId("leaderboard-row-claude-docs");
+    const docsScore = docs.getByTestId("leaderboard-weighted-score");
+    // (0.8 × 2 + 0.2 × 1) / 3. The smoke row counts toward neither figure.
+    await expect(docsScore).toContainText("60%");
+    await expect(docsScore).toContainText("3/12 scored");
+    await expect(docs.getByTestId("leaderboard-pass")).toHaveText("9/12 · 9/12");
+
+    const highScore = board.getByTestId("leaderboard-row-claude-mcp");
+    await expect(highScore.getByTestId("leaderboard-weighted-score")).toHaveText("100%");
+    await expect(highScore.getByTestId("leaderboard-gate")).toHaveText("below");
+
+    const positive = board.getByTestId("leaderboard-row-codex-cli");
+    await expect(positive.getByTestId("leaderboard-control")).toHaveText("positive control");
+    await expect(positive.getByTestId("leaderboard-weighted-score")).toHaveText("75%");
+    const negative = board.getByTestId("leaderboard-row-codex-mcp");
+    await expect(negative.getByTestId("leaderboard-control")).toHaveText("negative control");
+    await expect(negative.getByTestId("leaderboard-weighted-score")).toHaveText("0%");
+
+    const rows = board.locator("tbody tr");
+    await expect(rows).toHaveCount(6);
+    expect(await rows.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-testid")))).toEqual([
+      "leaderboard-row-claude-docs",
+      "leaderboard-row-claude-cli",
+      "leaderboard-row-codex-docs",
+      "leaderboard-row-claude-mcp",
+      "leaderboard-row-codex-cli",
+      "leaderboard-row-codex-mcp",
+    ]);
   });
 
   test("metadata filters narrow the eval rows without touching run identity", async ({ page }) => {

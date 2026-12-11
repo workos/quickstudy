@@ -7,10 +7,11 @@
  */
 
 import type { ReactNode } from "react";
+import { isHeadlineSuite } from "../../../src/evals/types.ts";
 import { compareLeaderboard } from "../../../src/report/aggregate.ts";
 import type { ReportExperiment, ReportJson } from "../../../src/report/report.ts";
 import { modelLabel } from "../agent-label.ts";
-import { fmtMs, fmtPassCount, fmtTokens, fmtUsd } from "../format.ts";
+import { fmtMs, fmtPassCount, fmtScore, fmtTokens, fmtUsd } from "../format.ts";
 
 interface LeaderboardProps {
   report: ReportJson;
@@ -29,6 +30,40 @@ function PassCell({ experiment }: { experiment: ReportExperiment }): ReactNode {
     );
   }
   return `${all} · ${fmtPassCount(agg.discriminating_passed, agg.discriminating_scored)}`;
+}
+
+interface WeightedScoreTally {
+  sum: number;
+  scored: number;
+  eligible: number;
+}
+
+function collectWeightedScores(pairs: ReportJson["pairs"]): Map<string, WeightedScoreTally> {
+  const byExperiment = new Map<string, WeightedScoreTally>();
+  for (const pair of pairs) {
+    if (!isHeadlineSuite(pair.suite)) continue;
+    const tally = byExperiment.get(pair.experiment_id) ?? { sum: 0, scored: 0, eligible: 0 };
+    tally.eligible += pair.scored;
+    for (const { mean, scored } of pair.scoring ?? []) {
+      if (mean === null) continue;
+      // Weight each pair and rubric mean by its number of numeric trial scores.
+      tally.sum += mean * scored;
+      tally.scored += scored;
+    }
+    byExperiment.set(pair.experiment_id, tally);
+  }
+  return byExperiment;
+}
+
+function WeightedScoreCell({ tally }: { tally: WeightedScoreTally | undefined }): ReactNode {
+  if (tally === undefined) return "—";
+  const mean = tally.scored > 0 ? tally.sum / tally.scored : null;
+  return (
+    <>
+      {fmtScore(mean)}
+      {tally.scored < tally.eligible && <span className="group-sub">{tally.scored}/{tally.eligible} scored</span>}
+    </>
+  );
 }
 
 function GateCell({ experiment, gate }: { experiment: ReportExperiment; gate: number }): ReactNode {
@@ -64,6 +99,7 @@ export function Leaderboard({ report, runId }: LeaderboardProps): ReactNode {
     );
   }
   const rows = [...experiments].sort(compareLeaderboard);
+  const weightedScores = collectWeightedScores(report.pairs);
   // A report from before schema 13 has aggregates but no gate or per-pass
   // figures: it sorts by pass rate and says so, rather than promising an
   // order its data cannot carry.
@@ -88,6 +124,7 @@ export function Leaderboard({ report, runId }: LeaderboardProps): ReactNode {
               {gated && <th>Cost/pass</th>}
               {gated && <th>Time/pass</th>}
               <th>Official passes/scored (all · discriminating)</th>
+              <th>Mean weighted score</th>
               <th>Agent time (median)</th>
               <th>Tokens/run (in)</th>
               <th>Cost/run</th>
@@ -134,6 +171,9 @@ export function Leaderboard({ report, runId }: LeaderboardProps): ReactNode {
                   <td data-testid="leaderboard-pass">
                     <PassCell experiment={experiment} />
                   </td>
+                  <td data-testid="leaderboard-weighted-score">
+                    <WeightedScoreCell tally={weightedScores.get(experiment.experiment_id)} />
+                  </td>
                   <td title={agg ? `median over ${agg.agent_time_attempts} of ${agg.completed} scored attempt(s)` : undefined}>
                     {fmtMs(agg?.median_agent_ms ?? null)}
                   </td>
@@ -149,6 +189,9 @@ export function Leaderboard({ report, runId }: LeaderboardProps): ReactNode {
             })}
           </tbody>
         </table>
+        <p className="kpi-meta">
+          Numeric scores from completed benchmark and regression trials count equally. Coverage shows numeric scores / completed trials.
+        </p>
       </div>
     </div>
   );
