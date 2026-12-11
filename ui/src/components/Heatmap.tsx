@@ -9,6 +9,7 @@
  */
 
 import type { ReactNode } from "react";
+import { fmtPassCount, fmtScore } from "../format.ts";
 
 /** One experiment column, pre-sorted and group-annotated by the caller. */
 export interface HeatColumn {
@@ -57,14 +58,10 @@ export function rateColor(rate: number | null): RateColor {
   return { bg: "#d93025", fg: "#ffffff" };
 }
 
-export function formatRate(rate: number | null): string {
-  return rate === null ? "—" : `${Math.round(rate * 100)}%`;
-}
-
 export function HeatmapLegend(): ReactNode {
   return (
     <div className="legend" aria-label="Official pass-rate color scale (fixed 0-100%)">
-      <span>Official pass rate</span>
+      <span>Shading by official pass rate</span>
       <span>0%</span>
       {[0, 0.5, 0.8, 0.9, 0.95].map((value) => {
         const color = rateColor(value);
@@ -168,11 +165,11 @@ export function Heatmap({ cells, rows, columns, onCellClick, band }: HeatmapProp
                   );
                 }
                 const color = rateColor(cell.rate);
-                const officialRate = formatRate(cell.rate);
+                const officialPass = fmtPassCount(cell.passed, cell.scored);
                 const weighted = cell.weightedScores.map(({ rubric, mean, count }) => ({
                   rubric,
                   count,
-                  value: `${Number((mean * 100).toFixed(1))}%`,
+                  value: fmtScore(mean),
                   label: cell.weightedScores.length > 1 ? `Weighted score (${rubric})` : "Weighted score",
                   title: `${rubric} · ${count} of ${cell.scored} completed trials have a score for this rubric`,
                 }));
@@ -183,8 +180,9 @@ export function Heatmap({ cells, rows, columns, onCellClick, band }: HeatmapProp
                     `${label} ${value}${count < cell.scored ? ` from ${count} of ${cell.scored} completed trials` : ""}, `,
                   ).join("") +
                   (weightedUnavailable ? "Weighted score unavailable, " : "") +
-                  `Official pass rate ${officialRate}, ` +
-                  `${cell.passed} of ${cell.scored} scored passed` +
+                  (cell.scored > 0
+                    ? `Official pass rate ${cell.passed} passed out of ${cell.scored} scored`
+                    : "Official pass rate unavailable") +
                   `${cell.checks ? `; ${cell.checks.passed} of ${cell.checks.total} checks passed` : ""}` +
                   `${cell.errors > 0 ? `; ${cell.errors} errored` : ""}` +
                   `${cell.flaky ? "; flaky trials" : ""}${cell.incomplete ? "; incomplete" : ""}`;
@@ -205,31 +203,36 @@ export function Heatmap({ cells, rows, columns, onCellClick, band }: HeatmapProp
                       onClick={() => onCellClick(cell)}
                     >
                       {cell.flaky && <span className="flaky-marker" title="flaky: trials disagreed" aria-hidden="true" />}
-                      {weighted.map(({ rubric, value, label, title, count }) => (
+                      {weighted.map(({ rubric, value, title, count }) => (
                         <span key={rubric} title={title}>
                           <span className="cell-rate">{value}</span>
-                          <span className="cell-label">{label}</span>
+                          {weighted.length > 1 && <span className="cell-sub">{rubric}</span>}
                           {count < cell.scored && <span className="cell-sub">{count}/{cell.scored} trials with a score</span>}
                         </span>
                       ))}
-                      {weighted.length > 0 ? (
-                        <span className="cell-label">Official pass rate {officialRate}</span>
-                      ) : (
-                        <>
-                          <span className="cell-rate">{officialRate}</span>
-                          <span className="cell-label">Official pass rate</span>
-                        </>
-                      )}
+                      <span
+                        className={weighted.length > 0 ? "cell-official-pass" : "cell-rate"}
+                        data-testid="cell-official-pass"
+                        title="Official pass rate (passed/scored trials)"
+                      >
+                        {officialPass}
+                      </span>
                       {weightedUnavailable && (
-                        <span className="cell-label" title={`${cell.unscored} of ${cell.scored} completed trials reported an unavailable score`}>
-                          Weighted score —
+                        <span
+                          className="cell-sub"
+                          data-testid="cell-score-unavailable"
+                          title={`Weighted score unavailable in ${cell.unscored} of ${cell.scored} completed trials`}
+                        >
+                          —
                         </span>
                       )}
-                      <span className="cell-sub">
-                        {cell.passed}/{cell.scored}
-                        {cell.checks ? ` · ${cell.checks.passed}/${cell.checks.total} checks` : ""}
-                        {cell.errors > 0 ? ` · ${cell.errors} err` : ""}
-                      </span>
+                      {(cell.checks || cell.errors > 0) && (
+                        <span className="cell-sub">
+                          {cell.checks && `${cell.checks.passed}/${cell.checks.total} checks`}
+                          {cell.checks && cell.errors > 0 && " · "}
+                          {cell.errors > 0 && `${cell.errors} err`}
+                        </span>
+                      )}
                       {cell.incomplete && (
                         <span className="incomplete-marker" title="incomplete: fewer attempts than planned" aria-hidden="true">
                           ◌

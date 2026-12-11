@@ -20,11 +20,11 @@ import { countGradedChecks, isGraded, recordedLabel, UNGRADED_TITLE } from "../c
 import { PublicationNotice } from "../components/PublicationNotice.tsx";
 import { ErrorPanel } from "../components/ErrorPanel.tsx";
 import { Leaderboard } from "../components/Leaderboard.tsx";
-import { Heatmap, HeatmapLegend, formatRate, type HeatCell, type HeatColumn } from "../components/Heatmap.tsx";
+import { Heatmap, HeatmapLegend, type HeatCell, type HeatColumn } from "../components/Heatmap.tsx";
 import { OutcomeBadges, StatBadge, displayStatus, statusTone } from "../components/StatBadge.tsx";
 import { AttemptSurfaceUsage } from "../components/SurfaceUsage.tsx";
 import { loadReport, loadRun } from "../data.ts";
-import { fmtTokens, incompleteReason } from "../format.ts";
+import { fmtPassCount, fmtScore, fmtTokens, incompleteReason } from "../format.ts";
 import { useAsync } from "../hooks.ts";
 import { links, navigate } from "../router.ts";
 
@@ -165,6 +165,11 @@ function AttemptRow({ attempt, runId, adapter }: { attempt: DataAttempt; runId: 
     <div className="attempt-row" data-testid="drill-attempt">
       <div className="attempt-line">
         <span className="kpi-meta">trial {attempt.trial_index + 1}</span>
+        {attempt.scoring && (
+          <strong data-testid="drill-trial-score">
+            {attempt.scoring.score === null ? "Weighted score unavailable" : `${fmtScore(attempt.scoring.score)} weighted score`}
+          </strong>
+        )}
         <StatBadge tone={statusTone(status)}>{status}</StatBadge>
         <OutcomeBadges attempt={attempt} />
         <span className="spacer" />
@@ -223,8 +228,7 @@ function DrillDown({
     .filter((attempt) => attempt.eval_id === cell.evalId && attempt.experiment_id === cell.experimentId)
     .sort((a, b) => a.trial_index - b.trial_index);
   const treatment = run.manifest.experiments[cell.experimentId]?.components.treatment ?? null;
-  const completed = relevant.filter((attempt) => attempt.status === "completed");
-  const passed = completed.filter((attempt) => attempt.passed === true).length;
+  const result = buildCells(relevant, 0)[0];
   const returnTestId = `cell-${cell.evalId}-${cell.experimentId}`;
   const close = useCallback((): void => {
     returnFocus.current = true;
@@ -307,8 +311,14 @@ function DrillDown({
           {cell.evalId} · {cell.experimentId}
           {treatment !== null ? ` · ${treatment}` : ""}
         </h2>
+        {result?.weightedScores.map(({ rubric, mean }) => (
+          <div key={rubric} className="cell-rate" data-testid="drill-weighted-score">
+            {fmtScore(mean)} weighted score{result.weightedScores.length > 1 && ` · ${rubric}`}
+          </div>
+        ))}
         <p className="sub">
-          {relevant.length} attempt(s) · {passed}/{completed.length} scored passed · {formatRate(completed.length > 0 ? passed / completed.length : null)}
+          Official pass rate <strong data-testid="drill-official-pass">{fmtPassCount(result?.passed ?? 0, result?.scored ?? 0)}</strong>
+          {" · "}{relevant.length} {relevant.length === 1 ? "attempt" : "attempts"}
         </p>
         {relevant.length === 0 && <div className="viewer-note">No attempts in this cell.</div>}
         {relevant.map((attempt) => (
@@ -462,7 +472,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
         <div>
           <h1>Eval × experiment matrix</h1>
           <p className="sub">
-            Cells show the mean weighted score when available and the official pass rate. Select a cell for attempt evidence.
+            Cells show the weighted score (%) and official passes/scored trials. Select a cell for attempt evidence.
           </p>
         </div>
         <div className="controls">
@@ -514,8 +524,8 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
 
       <div className="kpi-row">
         <div className="kpi">
-          <div className="kpi-label">Overall pass rate{suites.length > 1 ? " (all suites)" : ""}</div>
-          <div className="kpi-val">{scored === 0 ? "—" : `${Math.round((totals.passed / scored) * 100)}%`}</div>
+          <div className="kpi-label">Overall official pass rate{suites.length > 1 ? " (all suites)" : ""}</div>
+          <div className="kpi-val">{fmtPassCount(totals.passed, scored)}</div>
           <div className="kpi-meta">
             <StatBadge tone="green">{totals.passed} passed</StatBadge> <StatBadge tone="red">{totals.failed} failed</StatBadge>{" "}
             <StatBadge tone="gray">{totals.incomplete} incomplete</StatBadge> <StatBadge tone="amber">{totals.errors} errored</StatBadge>

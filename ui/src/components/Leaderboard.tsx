@@ -10,7 +10,7 @@ import type { ReactNode } from "react";
 import { compareLeaderboard } from "../../../src/report/aggregate.ts";
 import type { ReportExperiment, ReportJson } from "../../../src/report/report.ts";
 import { modelLabel } from "../agent-label.ts";
-import { fmtMs, fmtTokens, fmtUsd } from "../format.ts";
+import { fmtMs, fmtPassCount, fmtTokens, fmtUsd } from "../format.ts";
 
 interface LeaderboardProps {
   report: ReportJson;
@@ -20,7 +20,7 @@ interface LeaderboardProps {
 function PassCell({ experiment }: { experiment: ReportExperiment }): ReactNode {
   const agg = experiment.aggregate;
   if (agg === undefined || agg.pass_rate_all === null) return "—";
-  const all = `${agg.passed}/${agg.passed + agg.failed}`;
+  const all = fmtPassCount(agg.passed, agg.passed + agg.failed);
   if (agg.discriminating_evals === 0) {
     return (
       <>
@@ -28,13 +28,13 @@ function PassCell({ experiment }: { experiment: ReportExperiment }): ReactNode {
       </>
     );
   }
-  return `${all} · ${agg.discriminating_passed}/${agg.discriminating_scored}`;
+  return `${all} · ${fmtPassCount(agg.discriminating_passed, agg.discriminating_scored)}`;
 }
 
 function GateCell({ experiment, gate }: { experiment: ReportExperiment; gate: number }): ReactNode {
   const agg = experiment.aggregate;
   if (agg === undefined || agg.clears_gate === null || agg.clears_gate === undefined) return "—";
-  const label = `pass rate ${agg.clears_gate ? "at or above" : "below"} ${Math.round(gate * 100)}%`;
+  const label = `Official pass rate ${agg.clears_gate ? "at or above" : "below"} ${Math.round(gate * 100)}%`;
   return (
     <span className={agg.clears_gate ? "tag" : "tag muted"} data-testid="leaderboard-gate" title={label}>
       {agg.clears_gate ? "clears" : "below"}
@@ -75,8 +75,8 @@ export function Leaderboard({ report, runId }: LeaderboardProps): ReactNode {
         <h3>Which experiment is best?</h3>
         <span className="muted">
           {gated
-            ? `headline suites (benchmark + regression) · pass rate is a gate (≥ ${Math.round(gate * 100)}%), not a rank · ordered by time-to-pass, then cost-to-pass; controls last`
-            : "sorted by pass rate on discriminating evals; controls last (regenerate the report for the gate and per-pass columns)"}
+            ? `headline suites (benchmark + regression) · official pass-rate gate ≥ ${Math.round(gate * 100)}% · ordered by time-to-pass, then cost-to-pass · controls last`
+            : "sorted by official pass rate on discriminating evals · controls last (regenerate the report for the gate and per-pass columns)"}
         </span>
       </div>
       <div className="body">
@@ -87,7 +87,7 @@ export function Leaderboard({ report, runId }: LeaderboardProps): ReactNode {
               {gated && <th>Gate</th>}
               {gated && <th>Cost/pass</th>}
               {gated && <th>Time/pass</th>}
-              <th>Pass rate (all · discriminating)</th>
+              <th>Official pass rate (all · discriminating)</th>
               <th>Agent time (median)</th>
               <th>Tokens/run (in)</th>
               <th>Cost/run</th>

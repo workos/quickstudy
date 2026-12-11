@@ -489,13 +489,17 @@ table.matrix td.cell:focus-within {
   letter-spacing: -0.02em;
 }
 
-.cell-label,
+.cell-official-pass,
 .cell-sub {
   display: block;
-  font-size: 11px;
+}
+
+.cell-official-pass {
+  font-size: 13px;
 }
 
 .cell-sub {
+  font-size: 11px;
   opacity: 0.75;
 }
 
