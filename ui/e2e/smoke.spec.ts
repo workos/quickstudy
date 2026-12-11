@@ -162,6 +162,27 @@ test.describe("served mode: three routes render with data", () => {
 });
 
 test.describe("matrix cell states + drill-down", () => {
+  test("weighted matrix scores surface differences within the same official verdict", async ({ page }) => {
+    const { n1 } = runIds();
+    await page.goto(`/site/index.html#/run/${n1}`);
+    for (const [id, rate, score] of [
+      ["claude-docs", "100", "90%"],
+      ["claude-cli", "100", "65%"],
+      ["claude-mcp", "0", "30%"],
+    ] as const) {
+      const cell = page.getByTestId(`cell-auth-nextjs-${id}`);
+      await expect(cell).toHaveAttribute("data-rate", rate);
+      await expect(cell.locator(".cell-rate")).toHaveText(score);
+      await expect(cell.getByText("Weighted score", { exact: true })).toBeVisible();
+      await expect(cell.getByText(`Official pass rate ${rate}%`, { exact: true })).toBeVisible();
+    }
+
+    const unweighted = page.getByTestId("cell-auth-rails-claude-docs");
+    await expect(unweighted.locator(".cell-rate")).toHaveText("100%");
+    await expect(unweighted).toContainText("Official pass rate");
+    await expect(unweighted).not.toContainText("Weighted score");
+  });
+
   test("0%, 100%, flaky, incomplete and timeout cells render distinctly", async ({ page }) => {
     const { cellStates } = runIds();
     await page.goto(`/site/index.html#/run/${cellStates}`);

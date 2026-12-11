@@ -27,6 +27,7 @@ export interface HeatCell {
   experimentId: string;
   /** null = nothing scored (no attempts, or all incomplete/errored). */
   rate: number | null;
+  weightedScores: { rubric: string; mean: number; count: number }[];
   passed: number;
   scored: number;
   flaky: boolean;
@@ -60,7 +61,8 @@ export function formatRate(rate: number | null): string {
 
 export function HeatmapLegend(): ReactNode {
   return (
-    <div className="legend" aria-label="Pass-rate color scale (fixed 0-100%)">
+    <div className="legend" aria-label="Official pass-rate color scale (fixed 0-100%)">
+      <span>Official pass rate</span>
       <span>0%</span>
       {[0, 0.5, 0.8, 0.9, 0.95].map((value) => {
         const color = rateColor(value);
@@ -117,7 +119,7 @@ export function Heatmap({ cells, rows, columns, onCellClick, band }: HeatmapProp
   return (
     <div className="matrix-region">
       <div className="scroll-hint" aria-hidden="true">Scroll horizontally to see every experiment →</div>
-      <div className="matrix-scroll" role="region" aria-label={band === undefined ? "Pass-rate matrix" : `Pass-rate matrix — ${band}`} tabIndex={0}>
+      <div className="matrix-scroll" role="region" aria-label={band === undefined ? "Results matrix" : `Results matrix — ${band}`} tabIndex={0}>
       <table className="matrix">
         <thead>
           {hasGroups && (
@@ -164,8 +166,17 @@ export function Heatmap({ cells, rows, columns, onCellClick, band }: HeatmapProp
                   );
                 }
                 const color = rateColor(cell.rate);
+                const officialRate = formatRate(cell.rate);
+                const weighted = cell.weightedScores.map(({ rubric, mean, count }) => ({
+                  rubric,
+                  value: `${Number((mean * 100).toFixed(1))}%`,
+                  label: cell.weightedScores.length > 1 ? `Weighted score (${rubric})` : "Weighted score",
+                  title: `${rubric} · ${count} of ${cell.scored} completed trials have a score for this rubric`,
+                }));
                 const accessibleLabel =
-                  `${cell.evalId}, ${cell.experimentId}: ${formatRate(cell.rate)}, ` +
+                  `${cell.evalId}, ${cell.experimentId}, ` +
+                  weighted.map(({ label, value }) => `${label} ${value}, `).join("") +
+                  `Official pass rate ${officialRate}, ` +
                   `${cell.passed} of ${cell.scored} scored passed` +
                   `${cell.checks ? `; ${cell.checks.passed} of ${cell.checks.total} checks passed` : ""}` +
                   `${cell.errors > 0 ? `; ${cell.errors} errored` : ""}` +
@@ -187,7 +198,20 @@ export function Heatmap({ cells, rows, columns, onCellClick, band }: HeatmapProp
                       onClick={() => onCellClick(cell)}
                     >
                       {cell.flaky && <span className="flaky-marker" title="flaky: trials disagreed" aria-hidden="true" />}
-                      <span className="cell-rate">{formatRate(cell.rate)}</span>
+                      {weighted.map(({ rubric, value, label, title }) => (
+                        <span key={rubric} title={title}>
+                          <span className="cell-rate">{value}</span>
+                          <span className="cell-label">{label}</span>
+                        </span>
+                      ))}
+                      {weighted.length > 0 ? (
+                        <span className="cell-label">Official pass rate {officialRate}</span>
+                      ) : (
+                        <>
+                          <span className="cell-rate">{officialRate}</span>
+                          <span className="cell-label">Official pass rate</span>
+                        </>
+                      )}
                       <span className="cell-sub">
                         {cell.passed}/{cell.scored}
                         {cell.checks ? ` · ${cell.checks.passed}/${cell.checks.total} checks` : ""}

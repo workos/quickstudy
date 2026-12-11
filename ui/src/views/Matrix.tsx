@@ -6,7 +6,7 @@
  * a cell opens a URL-addressable slide-over drill-down with per-trial checks,
  * telemetry, surface usage, and transcript/diff links. When the run's report
  * carries eval bands, rows split into discriminating / solved-by-all /
- * failed-by-all sections (uniform bands collapsed) under a scorer-health
+ * failed-by-all sections (uniform bands without weighted scores start collapsed) under a scorer-health
  * banner; older reports or a failed report load render one unbanded grid.
  * Above the matrix, a per-experiment leaderboard renders from the same report
  * (a stale-report note when it predates the aggregate; nothing when the load failed).
@@ -107,10 +107,22 @@ function buildCells(attempts: DataAttempt[], expectedTrials: number): HeatCell[]
     const scored = completed.length;
     const outcomes = new Set(completed.map((attempt) => attempt.passed === true));
     const checks = countGradedChecks(completed.flatMap((attempt) => attempt.checks ?? []));
+    const byRubric = new Map<string, { sum: number; count: number }>();
+    for (const { scoring } of completed) {
+      if (scoring == null || scoring.score === null) continue;
+      const tally = byRubric.get(scoring.rubric) ?? { sum: 0, count: 0 };
+      tally.sum += scoring.score;
+      tally.count += 1;
+      byRubric.set(scoring.rubric, tally);
+    }
+    const weightedScores = [...byRubric.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([rubric, { sum, count }]) => ({ rubric, mean: sum / count, count }));
     cells.push({
       evalId: first.eval_id,
       experimentId: first.experiment_id,
       rate: scored > 0 ? passed / scored : null,
+      weightedScores,
       passed,
       scored,
       flaky: outcomes.size > 1,
@@ -421,6 +433,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
   const unbandedCount = rowsIn(null).length;
   const solvedRows = rowsIn("solved-by-all");
   const failedRows = rowsIn("failed-by-all");
+  const weightedEvals = new Set(grid.cells.filter((cell) => cell.weightedScores.length > 0).map((cell) => cell.evalId));
   const suspects = reportValue?.scorer_health?.suspects ?? [];
   const openCell = (clicked: HeatCell): void =>
     navigate(links.cell(runId, { evalId: clicked.evalId, experimentId: clicked.experimentId }));
@@ -443,8 +456,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
         <div>
           <h1>Eval × experiment matrix</h1>
           <p className="sub">
-            Pass rate over scored attempts per cell; experiment columns are the treatment arms, grouped by comparison
-            group. Select a cell for attempt evidence.
+            Cells show the mean weighted score when available and the official pass rate. Select a cell for attempt evidence.
           </p>
         </div>
         <div className="controls">
@@ -523,7 +535,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
       <div className="card">
         <div className="head">
           <h3>
-            Pass rate per eval × experiment
+            Results per eval × experiment
             {suite !== "benchmark" && (
               <>
                 {" "}
@@ -563,7 +575,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
             )}
             {/* Uncontrolled <details>: the reader's toggle survives re-renders. */}
             {solvedRows.length > 0 && (
-              <details className="band" data-testid="matrix-band-solved">
+              <details className="band" data-testid="matrix-band-solved" open={solvedRows.some((row) => weightedEvals.has(row.evalId))}>
                 <summary>
                   Solved by every arm ({solvedRows.length} eval{plural(solvedRows.length)})
                 </summary>
@@ -571,7 +583,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
               </details>
             )}
             {failedRows.length > 0 && (
-              <details className="band" data-testid="matrix-band-failed">
+              <details className="band" data-testid="matrix-band-failed" open={failedRows.some((row) => weightedEvals.has(row.evalId))}>
                 <summary>
                   Failed by every arm ({failedRows.length} eval{plural(failedRows.length)}) — suspect the eval
                 </summary>

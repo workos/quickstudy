@@ -30,7 +30,8 @@ import { compareGroups, type ComparisonGroup } from "../src/experiments/groups.t
 import type { Experiment } from "../src/experiments/types.ts";
 import type { EvalIdentity, ExperimentIdentity, RunManifest } from "../src/manifest.ts";
 import { ResultsStore, type AttemptStatus } from "../src/store/db.ts";
-import type { CheckResult, EvalResult, EvalSuite } from "../src/evals/types.ts";
+import type { CheckResult, EvalResult, EvalScoring, EvalSuite } from "../src/evals/types.ts";
+import type { AttemptPlan } from "../src/plan.ts";
 import type { SurfaceUsage } from "../src/surface-usage.ts";
 
 const FIXTURES_DIR = join(import.meta.dir, "../tests/__fixtures__/transcripts");
@@ -327,6 +328,8 @@ export interface SeedOptions {
   resultsDir: string;
   /** Trials per pair (default 3). */
   trials?: number;
+  /** Optional synthetic rubric score for a completed attempt. */
+  scoringFor?: (attempt: AttemptPlan) => EvalScoring | undefined;
   /** Leave the run unfinished (finished_at NULL) — incomplete-run testing. */
   unfinished?: boolean;
   /** Drop the last N attempts — per-pair completeness testing. */
@@ -439,8 +442,13 @@ export function seedRun(options: SeedOptions): SeedResult {
       const status: AttemptStatus =
         entry.outcome === "error" ? "error" : entry.outcome === "incomplete" ? "incomplete" : "completed";
       const checks = seedChecks(entry.outcome, entry.experiment.treatment);
+      const scoring = checks === undefined ? undefined : options.scoringFor?.({
+        evalId: entry.evalSpec.id,
+        experimentId: entry.experiment.id,
+        trialIndex: entry.trialIndex,
+      });
       const result: EvalResult | undefined =
-        checks === undefined ? undefined : { passed: entry.outcome === "pass", checks };
+        checks === undefined ? undefined : { passed: entry.outcome === "pass", checks, ...(scoring === undefined ? {} : { scoring }) };
       const telemetryAvailable = status === "completed";
       const attemptStartedAt = startedAtMs + sequence * 60_000;
       const attemptFinishedAt = attemptStartedAt + 90_000 + sequence * 100;
