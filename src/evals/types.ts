@@ -97,7 +97,30 @@ export interface AgentOutput {
   transcript: string | null;
   truncated: boolean;
 }
+export interface ScoreDimension {
+  id: string;
+  score: number;
+  weight: number;
+  contribution: number;
+  checks: string[];
+}
+
+/** Optional rubric result. EvalResult.passed remains the official verdict. */
+export type EvalScoring = {
+  rubric: string;
+  threshold: number;
+} & ({
+  score: number;
+  passed: boolean;
+  dimensions: ScoreDimension[];
+  failedRequired: string[];
+} | {
+  score: null;
+  reason: string;
+});
+
 export interface EvalResult {
+  scoring?: EvalScoring;
   judgments?: JudgeRecord[];
   passed: boolean;
   checks: CheckResult[];

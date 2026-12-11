@@ -19,7 +19,7 @@ import { CostEstimate } from "../components/CostEstimate.tsx";
 import { StatBadge } from "../components/StatBadge.tsx";
 import { ExperimentUsageSummary } from "../components/SurfaceUsage.tsx";
 import { loadReport } from "../data.ts";
-import { fmtTokens, incompleteReason } from "../format.ts";
+import { fmtPassCount, fmtScore, fmtTokens, incompleteReason } from "../format.ts";
 import { useAsync } from "../hooks.ts";
 import { links, navigate } from "../router.ts";
 
@@ -45,6 +45,27 @@ function PassAtKCell({ pair }: { pair: ReportPair }): ReactNode {
       ))}
     </div>
   );
+}
+
+function WeightedScoreCell({ pair }: { pair: ReportPair }): ReactNode {
+  if (!pair.scoring?.length) return <>—</>;
+  return pair.scoring.map((scoring) => (
+    <details key={scoring.rubric}>
+      <summary>
+        {scoring.mean === null
+          ? "Unscored"
+          : <strong data-testid="report-pair-weighted-score">{fmtScore(scoring.mean)}</strong>}
+        {" "}({scoring.rubric})
+      </summary>
+      <div>
+        {scoring.scored > 0 && `${scoring.passed}/${scoring.scored} rubric passes · `}
+        {scoring.unscored} unscored
+      </div>
+      {scoring.dimensions.map((dimension) => (
+        <div key={dimension.id}>{dimension.id} {fmtScore(dimension.mean)} (n={dimension.scored})</div>
+      ))}
+    </details>
+  ));
 }
 
 function ChecksCell({ pair }: { pair: ReportPair }): ReactNode {
@@ -150,6 +171,7 @@ export function Report({ meta, runId }: ReportProps): ReactNode {
   if (report.status === "loading") return <div className="loading">Loading report…</div>;
   const value: ReportJson = report.value;
   const scored = value.totals.passed + value.totals.failed;
+  const showWeighted = value.pairs.some((pair) => pair.scoring?.length);
   // Identity cards are optional on the wire (absent in pre-v4 artifacts).
   const agentLabels = new Map(
     (value.experiments ?? []).map((experiment) => [
@@ -208,8 +230,8 @@ export function Report({ meta, runId }: ReportProps): ReactNode {
           </div>
         </div>
         <div className="kpi">
-          <div className="kpi-label">Overall pass rate</div>
-          <div className="kpi-val">{scored === 0 ? "—" : `${Math.round((value.totals.passed / scored) * 100)}%`}</div>
+          <div className="kpi-label">Overall official passes/scored</div>
+          <div className="kpi-val">{fmtPassCount(value.totals.passed, scored)}</div>
           <div className="kpi-meta">{scored} scored attempt(s)</div>
         </div>
         <div className="kpi">
@@ -240,7 +262,7 @@ export function Report({ meta, runId }: ReportProps): ReactNode {
 
       <div className="card">
         <div className="head">
-          <h3>Pass rates per eval × experiment</h3>
+          <h3>Results per eval × experiment</h3>
           <span className="kpi-meta">scored = passed + failed; incomplete and errored attempts never enter the denominator</span>
         </div>
         <div className="body">
@@ -249,8 +271,8 @@ export function Report({ meta, runId }: ReportProps): ReactNode {
               <tr>
                 <th>eval</th>
                 <th>experiment</th>
-                <th>pass rate</th>
-                <th>raw</th>
+                {showWeighted && <th>Weighted score</th>}
+                <th>Official passes/scored</th>
                 {multiTrial && (
                   <th title="pass@k: fraction of size-k subsets of the scored trials with ≥1 pass; pass^k: (passed/scored)^k">
                     pass@k / pass^k
@@ -262,7 +284,7 @@ export function Report({ meta, runId }: ReportProps): ReactNode {
             </thead>
             <tbody>
               {value.pairs.map((pair) => (
-                <tr key={`${pair.eval_id}|${pair.experiment_id}`}>
+                <tr key={`${pair.eval_id}|${pair.experiment_id}`} data-testid={`report-pair-${pair.eval_id}-${pair.experiment_id}`}>
                   <td>
                     <code>{pair.eval_id}</code>
                     {pair.suite !== "benchmark" && <div className="attribution-reason">{pair.suite}</div>}
@@ -273,11 +295,13 @@ export function Report({ meta, runId }: ReportProps): ReactNode {
                       <div className="attribution-reason">{labelOf(pair.experiment_id)}</div>
                     )}
                   </td>
-                  <td>
-                    <strong>{pct(pair.pass_rate)}</strong>
-                  </td>
-                  <td>
-                    {pair.passed}/{pair.scored}
+                  {showWeighted && (
+                    <td><WeightedScoreCell pair={pair} /></td>
+                  )}
+                  <td data-testid="report-pair-official-pass">
+                    {pair.scoring?.some((scoring) => scoring.mean !== null)
+                      ? fmtPassCount(pair.passed, pair.scored)
+                      : <strong>{fmtPassCount(pair.passed, pair.scored)}</strong>}
                   </td>
                   {multiTrial && (
                     <td>

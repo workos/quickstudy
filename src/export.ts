@@ -152,6 +152,7 @@ function toDataAttempt(
     status: attempt.status,
     passed: attempt.status === "completed" ? (attempt.result?.passed ?? false) : null,
     checks: attempt.result?.checks ?? null,
+    ...(attempt.result?.scoring ? { scoring: attempt.result.scoring } : {}),
     treatment: run.manifest.experiments[attempt.experimentId]?.components.treatment ?? null,
     comparison_group: groupOf.get(attempt.experimentId) ?? null,
     surface_usage: attempt.surfaceUsage,

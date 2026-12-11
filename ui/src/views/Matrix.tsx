@@ -6,7 +6,7 @@
  * a cell opens a URL-addressable slide-over drill-down with per-trial checks,
  * telemetry, surface usage, and transcript/diff links. When the run's report
  * carries eval bands, rows split into discriminating / solved-by-all /
- * failed-by-all sections (uniform bands collapsed) under a scorer-health
+ * failed-by-all sections (uniform bands without weighted scores start collapsed) under a scorer-health
  * banner; older reports or a failed report load render one unbanded grid.
  * Above the matrix, a per-experiment leaderboard renders from the same report
  * (a stale-report note when it predates the aggregate; nothing when the load failed).
@@ -20,11 +20,11 @@ import { countGradedChecks, isGraded, recordedLabel, UNGRADED_TITLE } from "../c
 import { PublicationNotice } from "../components/PublicationNotice.tsx";
 import { ErrorPanel } from "../components/ErrorPanel.tsx";
 import { Leaderboard } from "../components/Leaderboard.tsx";
-import { Heatmap, HeatmapLegend, formatRate, type HeatCell, type HeatColumn } from "../components/Heatmap.tsx";
+import { Heatmap, HeatmapLegend, type HeatCell, type HeatColumn } from "../components/Heatmap.tsx";
 import { OutcomeBadges, StatBadge, displayStatus, statusTone } from "../components/StatBadge.tsx";
 import { AttemptSurfaceUsage } from "../components/SurfaceUsage.tsx";
 import { loadReport, loadRun } from "../data.ts";
-import { fmtTokens, incompleteReason } from "../format.ts";
+import { fmtPassCount, fmtScore, fmtTokens, incompleteReason } from "../format.ts";
 import { useAsync } from "../hooks.ts";
 import { links, navigate } from "../router.ts";
 
@@ -107,10 +107,28 @@ function buildCells(attempts: DataAttempt[], expectedTrials: number): HeatCell[]
     const scored = completed.length;
     const outcomes = new Set(completed.map((attempt) => attempt.passed === true));
     const checks = countGradedChecks(completed.flatMap((attempt) => attempt.checks ?? []));
+    const byRubric = new Map<string, { sum: number; count: number }>();
+    let unscored = 0;
+    for (const { scoring } of completed) {
+      if (scoring == null) continue;
+      if (scoring.score === null) {
+        unscored += 1;
+        continue;
+      }
+      const tally = byRubric.get(scoring.rubric) ?? { sum: 0, count: 0 };
+      tally.sum += scoring.score;
+      tally.count += 1;
+      byRubric.set(scoring.rubric, tally);
+    }
+    const weightedScores = [...byRubric.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([rubric, { sum, count }]) => ({ rubric, mean: sum / count, count }));
     cells.push({
       evalId: first.eval_id,
       experimentId: first.experiment_id,
       rate: scored > 0 ? passed / scored : null,
+      weightedScores,
+      unscored,
       passed,
       scored,
       flaky: outcomes.size > 1,
@@ -147,6 +165,11 @@ function AttemptRow({ attempt, runId, adapter }: { attempt: DataAttempt; runId: 
     <div className="attempt-row" data-testid="drill-attempt">
       <div className="attempt-line">
         <span className="kpi-meta">trial {attempt.trial_index + 1}</span>
+        {attempt.scoring && (
+          <strong data-testid="drill-trial-score">
+            {attempt.scoring.score === null ? "Weighted score unavailable" : `${fmtScore(attempt.scoring.score)} weighted score`}
+          </strong>
+        )}
         <StatBadge tone={statusTone(status)}>{status}</StatBadge>
         <OutcomeBadges attempt={attempt} />
         <span className="spacer" />
@@ -205,8 +228,7 @@ function DrillDown({
     .filter((attempt) => attempt.eval_id === cell.evalId && attempt.experiment_id === cell.experimentId)
     .sort((a, b) => a.trial_index - b.trial_index);
   const treatment = run.manifest.experiments[cell.experimentId]?.components.treatment ?? null;
-  const completed = relevant.filter((attempt) => attempt.status === "completed");
-  const passed = completed.filter((attempt) => attempt.passed === true).length;
+  const result = buildCells(relevant, 0)[0];
   const returnTestId = `cell-${cell.evalId}-${cell.experimentId}`;
   const close = useCallback((): void => {
     returnFocus.current = true;
@@ -289,8 +311,14 @@ function DrillDown({
           {cell.evalId} · {cell.experimentId}
           {treatment !== null ? ` · ${treatment}` : ""}
         </h2>
+        {result?.weightedScores.map(({ rubric, mean }) => (
+          <div key={rubric} className="cell-rate" data-testid="drill-weighted-score">
+            {fmtScore(mean)} weighted score{result.weightedScores.length > 1 && ` · ${rubric}`}
+          </div>
+        ))}
         <p className="sub">
-          {relevant.length} attempt(s) · {passed}/{completed.length} scored passed · {formatRate(completed.length > 0 ? passed / completed.length : null)}
+          Official passes/scored <strong data-testid="drill-official-pass">{fmtPassCount(result?.passed ?? 0, result?.scored ?? 0)}</strong>
+          {" · "}{relevant.length} {relevant.length === 1 ? "attempt" : "attempts"}
         </p>
         {relevant.length === 0 && <div className="viewer-note">No attempts in this cell.</div>}
         {relevant.map((attempt) => (
@@ -421,6 +449,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
   const unbandedCount = rowsIn(null).length;
   const solvedRows = rowsIn("solved-by-all");
   const failedRows = rowsIn("failed-by-all");
+  const weightedEvals = new Set(grid.cells.filter((cell) => cell.weightedScores.length > 0).map((cell) => cell.evalId));
   const suspects = reportValue?.scorer_health?.suspects ?? [];
   const openCell = (clicked: HeatCell): void =>
     navigate(links.cell(runId, { evalId: clicked.evalId, experimentId: clicked.experimentId }));
@@ -443,8 +472,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
         <div>
           <h1>Eval × experiment matrix</h1>
           <p className="sub">
-            Pass rate over scored attempts per cell; experiment columns are the treatment arms, grouped by comparison
-            group. Select a cell for attempt evidence.
+            Cells show the weighted score (%) and official passes/scored trials. A dash marks an unavailable value. Select a cell for attempt evidence.
           </p>
         </div>
         <div className="controls">
@@ -496,8 +524,8 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
 
       <div className="kpi-row">
         <div className="kpi">
-          <div className="kpi-label">Overall pass rate{suites.length > 1 ? " (all suites)" : ""}</div>
-          <div className="kpi-val">{scored === 0 ? "—" : `${Math.round((totals.passed / scored) * 100)}%`}</div>
+          <div className="kpi-label">Overall official passes/scored{suites.length > 1 ? " (all suites)" : ""}</div>
+          <div className="kpi-val">{fmtPassCount(totals.passed, scored)}</div>
           <div className="kpi-meta">
             <StatBadge tone="green">{totals.passed} passed</StatBadge> <StatBadge tone="red">{totals.failed} failed</StatBadge>{" "}
             <StatBadge tone="gray">{totals.incomplete} incomplete</StatBadge> <StatBadge tone="amber">{totals.errors} errored</StatBadge>
@@ -523,7 +551,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
       <div className="card">
         <div className="head">
           <h3>
-            Pass rate per eval × experiment
+            Results per eval × experiment
             {suite !== "benchmark" && (
               <>
                 {" "}
@@ -563,7 +591,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
             )}
             {/* Uncontrolled <details>: the reader's toggle survives re-renders. */}
             {solvedRows.length > 0 && (
-              <details className="band" data-testid="matrix-band-solved">
+              <details className="band" data-testid="matrix-band-solved" open={solvedRows.some((row) => weightedEvals.has(row.evalId))}>
                 <summary>
                   Solved by every arm ({solvedRows.length} eval{plural(solvedRows.length)})
                 </summary>
@@ -571,7 +599,7 @@ export function Matrix({ meta, runId, cell }: MatrixProps): ReactNode {
               </details>
             )}
             {failedRows.length > 0 && (
-              <details className="band" data-testid="matrix-band-failed">
+              <details className="band" data-testid="matrix-band-failed" open={failedRows.some((row) => weightedEvals.has(row.evalId))}>
                 <summary>
                   Failed by every arm ({failedRows.length} eval{plural(failedRows.length)}) — suspect the eval
                 </summary>

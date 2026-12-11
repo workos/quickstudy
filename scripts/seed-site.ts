@@ -33,7 +33,7 @@ import {
 import { hashString } from "../src/hash.ts";
 import { buildReport, writeReportJson } from "../src/report/report.ts";
 import { ResultsStore, type AttemptStatus } from "../src/store/db.ts";
-import type { CheckResult } from "../src/evals/types.ts";
+import type { CheckResult, EvalScoring } from "../src/evals/types.ts";
 import {
   buildSeedGroups,
   buildSeedManifest,
@@ -297,6 +297,12 @@ export interface SeedSiteResult {
   diffAttemptId: string;
 }
 
+const N1_EXAMPLE_SCORES: ReadonlyMap<string, number> = new Map([
+  ["claude-docs", 0.9],
+  ["claude-cli", 0.65],
+  ["claude-mcp", 0.3],
+]);
+
 /** Seed the fixture DB + artifacts + stored reports into `root`. */
 export function seedSite(root: string): SeedSiteResult {
   const dbPath = join(root, "results.db");
@@ -307,7 +313,26 @@ export function seedSite(root: string): SeedSiteResult {
   // A one-trial run (each pair's first outcome) so Compare's not-comparable
   // notice ships in dev data and e2e. Started before the cell-states run so
   // it sorts oldest and never becomes the default run.
-  const n1 = seedRun({ dbPath, resultsDir, trials: 1, idSalt: "n1", startedAt: N1_STARTED_AT });
+  const n1 = seedRun({
+    dbPath, resultsDir, trials: 1, idSalt: "n1", startedAt: N1_STARTED_AT,
+    scoringFor({ evalId, experimentId }): EvalScoring | undefined {
+      if (evalId === "auth-rails" && experimentId === "claude-mcp") {
+        return { rubric: "example-v1", threshold: 0.6, score: null, reason: "Fixture evidence unavailable" };
+      }
+      if (evalId !== "auth-nextjs") return undefined;
+      const score = N1_EXAMPLE_SCORES.get(experimentId);
+      if (score === undefined) return undefined;
+      const threshold = 0.6;
+      return {
+        rubric: "example-v1",
+        threshold,
+        score,
+        passed: score >= threshold,
+        dimensions: [{ id: "flow", score, weight: 1, contribution: score, checks: ["flow-wired"] }],
+        failedRequired: [],
+      };
+    },
+  });
 
   const store = new ResultsStore(dbPath);
   try {

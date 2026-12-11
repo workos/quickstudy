@@ -17,6 +17,7 @@ import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ReportJson, ReportPair } from "../../src/report/report.ts";
 
 const E2E_DIR = dirname(fileURLToPath(import.meta.url));
 const SITE_DIR = join(E2E_DIR, ".fixtures", "site");
@@ -69,7 +70,7 @@ test.describe("served mode: three routes render with data", () => {
     await expect(page.getByTestId("cell-auth-nextjs-claude-docs")).toBeVisible();
     await expect(page.getByTestId("cell-auth-rails-claude-mcp")).toBeVisible();
     await expect(page.getByTestId("cell-auth-django-codex-cli")).toBeVisible();
-    await expect(page.locator(".kpi-row")).toContainText("Overall pass rate");
+    await expect(page.locator(".kpi-row")).toContainText("Overall official passes/scored");
     await expect(page.getByRole("link", { name: "Matrix" })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("link", { name: "Compare" })).not.toHaveAttribute("aria-current", "page");
     // The suite toggle renders (the sweep seeds a regression eval) and
@@ -101,6 +102,89 @@ test.describe("served mode: three routes render with data", () => {
     await expect(page.getByTestId("leaderboard-row-codex-cli").getByTestId("leaderboard-cost")).toContainText("8/9 reported");
   });
 
+  test("leaderboard shows weighted-score coverage for legacy and partially scored arms", async ({ page }) => {
+    const { n1 } = runIds();
+    await page.goto(`/site/index.html#/run/${n1}`);
+    const board = page.getByTestId("leaderboard");
+    await expect(board.getByRole("columnheader", { name: "Mean weighted score" })).toBeVisible();
+
+    const partial = board.getByTestId("leaderboard-row-claude-docs").getByTestId("leaderboard-weighted-score");
+    await expect(partial).toContainText("90%");
+    await expect(partial).toContainText("1/3 scored");
+
+    // A completed trial with an explicit null score still counts toward eligibility.
+    const withUnavailable = board.getByTestId("leaderboard-row-claude-mcp").getByTestId("leaderboard-weighted-score");
+    await expect(withUnavailable).toContainText("30%");
+    await expect(withUnavailable).toContainText("1/3 scored");
+
+    const missing = board.getByTestId("leaderboard-row-codex-docs").getByTestId("leaderboard-weighted-score");
+    await expect(missing).toContainText("—");
+    await expect(missing).toContainText("0/3 scored");
+  });
+
+  test("leaderboard weights headline scores by scored trials and keeps controls separate", async ({ page }) => {
+    const { sweep } = runIds();
+    const report = JSON.parse(readFileSync(join(SITE_DIR, "data", "runs", sweep, "report.json"), "utf8")) as ReportJson;
+    const withScore = (pair: ReportPair, mean: number, scored = pair.scored): ReportPair => ({
+      ...pair,
+      scoring: [{
+        rubric: "example-v1", mean, scored, unscored: pair.scored - scored,
+        passed: mean >= 0.6 ? scored : 0, dimensions: [],
+      }],
+    });
+
+    report.pairs = report.pairs.map((pair) => {
+      if (pair.experiment_id === "claude-docs") {
+        if (pair.eval_id === "auth-nextjs") return withScore(pair, 0.8, 2);
+        if (pair.suite === "regression") return withScore(pair, 0.2, 1);
+      }
+      if (pair.experiment_id === "claude-mcp") return withScore(pair, 1);
+      if (pair.experiment_id === "codex-cli") return withScore(pair, 0.75);
+      if (pair.experiment_id === "codex-mcp") return withScore(pair, 0);
+      return pair;
+    });
+    const benchmark = report.pairs.find((pair) => pair.eval_id === "auth-nextjs" && pair.experiment_id === "claude-docs");
+    if (!benchmark) throw new Error("fixture invariant broken: no claude-docs/auth-nextjs pair");
+    report.pairs.push(withScore({ ...benchmark, eval_id: "example-smoke", suite: "smoke" }, 1));
+
+    for (const experiment of report.experiments) {
+      if (experiment.experiment_id === "codex-cli") experiment.role = "positive-control";
+      if (experiment.experiment_id === "codex-mcp") experiment.role = "negative-control";
+    }
+
+    await page.route(`**/runs/${sweep}/snapshots/*/report.json`, (route) => route.fulfill({ json: report }));
+    await page.goto(`/site-hosted/index.html#/run/${sweep}`);
+    const board = page.getByTestId("leaderboard");
+    const docs = board.getByTestId("leaderboard-row-claude-docs");
+    const docsScore = docs.getByTestId("leaderboard-weighted-score");
+    // (0.8 × 2 + 0.2 × 1) / 3. The smoke row counts toward neither figure.
+    await expect(docsScore).toContainText("60%");
+    await expect(docsScore).toContainText("3/12 scored");
+    await expect(docs.getByTestId("leaderboard-pass")).toHaveText("9/12 · 9/12");
+
+    const highScore = board.getByTestId("leaderboard-row-claude-mcp");
+    await expect(highScore.getByTestId("leaderboard-weighted-score")).toHaveText("100%");
+    await expect(highScore.getByTestId("leaderboard-gate")).toHaveText("below");
+
+    const positive = board.getByTestId("leaderboard-row-codex-cli");
+    await expect(positive.getByTestId("leaderboard-control")).toHaveText("positive control");
+    await expect(positive.getByTestId("leaderboard-weighted-score")).toHaveText("75%");
+    const negative = board.getByTestId("leaderboard-row-codex-mcp");
+    await expect(negative.getByTestId("leaderboard-control")).toHaveText("negative control");
+    await expect(negative.getByTestId("leaderboard-weighted-score")).toHaveText("0%");
+
+    const rows = board.locator("tbody tr");
+    await expect(rows).toHaveCount(6);
+    expect(await rows.evaluateAll((elements) => elements.map((element) => element.getAttribute("data-testid")))).toEqual([
+      "leaderboard-row-claude-docs",
+      "leaderboard-row-claude-cli",
+      "leaderboard-row-codex-docs",
+      "leaderboard-row-claude-mcp",
+      "leaderboard-row-codex-cli",
+      "leaderboard-row-codex-mcp",
+    ]);
+  });
+
   test("metadata filters narrow the eval rows without touching run identity", async ({ page }) => {
     await page.goto("/site/index.html#/");
     await expect(page.getByTestId("cell-auth-rails-claude-docs")).toBeVisible();
@@ -120,8 +204,9 @@ test.describe("served mode: three routes render with data", () => {
     // claude: compared — raw counts per arm, no intervals anywhere.
     const claudeTable = page.getByTestId("group-table-claude");
     await expect(claudeTable).toBeVisible();
-    await expect(page.getByTestId("arm-auth-nextjs-claude-docs")).toContainText("3/3");
-    await expect(page.getByTestId("arm-auth-nextjs-claude-mcp")).toContainText("0/3");
+    await expect(page.getByTestId("arm-auth-nextjs-claude-docs")).toHaveText("3/3");
+    await expect(page.getByTestId("arm-auth-nextjs-claude-mcp")).toHaveText("0/3");
+    await expect(page.getByText("Raw passed/scored counts per arm.", { exact: false })).toBeVisible();
 
     // codex: withheld — the component diff names the mismatched model, and
     // no comparison table renders.
@@ -142,7 +227,8 @@ test.describe("served mode: three routes render with data", () => {
     await expect(notice).toContainText("this run: 1");
     await expect(notice).toContainText("not comparable");
     // Counts stay listed.
-    await expect(page.getByTestId("arm-auth-nextjs-claude-docs")).toContainText("1/1");
+    await expect(page.getByTestId("arm-auth-nextjs-claude-docs")).toHaveText("1/1");
+    await expect(page.getByTestId("arm-auth-nextjs-claude-mcp")).toHaveText("0/1");
   });
 
   test("report renders totals, per-pair rates, groups, and methodology", async ({ page }) => {
@@ -151,6 +237,7 @@ test.describe("served mode: three routes render with data", () => {
     await expect(page.getByTestId("report-view")).toBeVisible();
     await expect(page.getByTestId("pairs-table")).toBeVisible();
     await expect(page.getByTestId("pairs-table")).toContainText("auth-nextjs");
+    await expect(page.getByRole("columnheader", { name: "Weighted score", exact: true })).toHaveCount(0);
     await expect(page.getByTestId("report-groups")).toBeVisible();
     await expect(page.getByTestId("report-group-claude")).toContainText("raw counts");
     await expect(page.getByTestId("report-group-codex")).toContainText("withheld");
@@ -159,9 +246,90 @@ test.describe("served mode: three routes render with data", () => {
     await expect(page.getByTestId("sdk-recall")).toContainText("SDK recall 0/");
     await expect(page.getByTestId("pairs-table").getByTestId("ungraded-tag").first()).toBeVisible();
   });
+
+  test("report shows weighted scores alongside official pass counts", async ({ page }) => {
+    const { n1 } = runIds();
+    await page.goto(`/site/index.html#/report/${n1}`);
+    await expect(page.getByTestId("report-view")).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Weighted score", exact: true })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Official passes/scored", exact: true })).toBeVisible();
+
+    for (const [arm, score, official] of [
+      ["claude-docs", "90%", "1/1"],
+      ["claude-cli", "65%", "1/1"],
+      ["claude-mcp", "30%", "0/1"],
+    ] as const) {
+      const pair = page.getByTestId(`report-pair-auth-nextjs-${arm}`);
+      await expect(pair.getByTestId("report-pair-weighted-score")).toHaveText(score);
+      await expect(pair.getByTestId("report-pair-official-pass")).toHaveText(official);
+    }
+    const unavailable = page.getByTestId("report-pair-auth-rails-claude-mcp");
+    await expect(unavailable.getByText("Unscored (example-v1)", { exact: true })).toBeVisible();
+    await expect(unavailable.getByTestId("report-pair-official-pass")).toHaveText("0/1");
+
+    const legacy = page.getByTestId("report-pair-auth-rails-claude-docs");
+    await expect(legacy.getByTestId("report-pair-weighted-score")).toHaveCount(0);
+    await expect(legacy.getByTestId("report-pair-official-pass")).toHaveText("1/1");
+  });
 });
 
 test.describe("matrix cell states + drill-down", () => {
+  test("weighted matrix scores stay distinguishable from compact official pass counts", async ({ page }) => {
+    const { n1 } = runIds();
+    await page.goto(`/site/index.html#/run/${n1}`);
+    for (const [arm, rate, score, passed] of [
+      ["claude-docs", "100", "90%", 1],
+      ["claude-cli", "100", "65%", 1],
+      ["claude-mcp", "0", "30%", 0],
+    ] as const) {
+      const cell = page.getByTestId(`cell-auth-nextjs-${arm}`);
+      await expect(cell).toHaveAttribute("data-rate", rate);
+      await expect(cell.locator(".cell-rate")).toHaveText(score);
+      await expect(cell.getByTestId("cell-official-pass")).toHaveText(`${passed}/1`);
+      await expect(cell).not.toContainText(/Weighted score|Official pass rate/i);
+      await expect(cell).toHaveAccessibleName(new RegExp(`Weighted score ${score}`, "i"));
+      await expect(cell).toHaveAccessibleName(new RegExp(`Official pass rate ${passed} passed out of 1 scored`, "i"));
+    }
+
+    const unavailable = page.getByTestId("cell-auth-rails-claude-mcp");
+    await expect(unavailable.locator(".cell-rate")).toHaveText("0/1");
+    await expect(unavailable.getByTestId("cell-official-pass")).toHaveText("0/1");
+    await expect(unavailable.getByTestId("cell-score-unavailable")).toBeVisible();
+    await expect(unavailable.getByTestId("cell-score-unavailable")).toHaveText("—");
+    await expect(unavailable).not.toContainText(/Weighted score|Official pass rate/i);
+    await expect(unavailable).toHaveAccessibleName(/Weighted score unavailable/i);
+    await expect(unavailable).toHaveAccessibleName(/Official pass rate 0 passed out of 1 scored/i);
+
+    const legacy = page.getByTestId("cell-auth-rails-claude-docs");
+    await expect(legacy.locator(".cell-rate")).toHaveText("1/1");
+    await expect(legacy.getByTestId("cell-official-pass")).toHaveText("1/1");
+    await expect(legacy.getByTestId("cell-score-unavailable")).toHaveCount(0);
+    await expect(legacy).not.toContainText(/Weighted score|Official pass rate/i);
+    await expect(legacy).toHaveAccessibleName(/Official pass rate 1 passed out of 1 scored/i);
+    await expect(legacy).not.toHaveAccessibleName(/Weighted score/i);
+  });
+
+  test("drill-down and attempt view show weighted scores alongside official outcomes", async ({ page }) => {
+    const { n1 } = runIds();
+    await page.goto(`/site/index.html#/run/${n1}/cell/auth-nextjs/claude-mcp`);
+    const drill = page.getByTestId("drill-down");
+    await expect(drill.getByTestId("drill-weighted-score")).toContainText(/30(?:\.0)?%/);
+    await expect(drill.getByTestId("drill-official-pass")).toHaveText("0/1");
+
+    const trial = drill.getByTestId("drill-attempt");
+    await expect(trial).toHaveCount(1);
+    await expect(trial.getByTestId("drill-trial-score")).toContainText(/30(?:\.0)?%/);
+    await expect(trial.getByText("failed", { exact: true })).toBeVisible();
+    const artifact = trial.getByRole("link", { name: "transcript", exact: true })
+      .or(trial.getByRole("link", { name: "diff", exact: true })).first();
+    await artifact.click();
+
+    const attempt = page.getByTestId("attempt-view");
+    await expect(attempt.getByTestId("attempt-weighted-score")).toHaveText("30%");
+    await expect(attempt.getByTestId("attempt-official-pass")).toHaveText("0/1");
+    await expect(page.getByTestId("transcript-viewer").or(page.getByTestId("diff-viewer"))).toBeVisible();
+  });
+
   test("0%, 100%, flaky, incomplete and timeout cells render distinctly", async ({ page }) => {
     const { cellStates } = runIds();
     await page.goto(`/site/index.html#/run/${cellStates}`);
@@ -443,7 +611,7 @@ test.describe("offline file:// mode", () => {
 
     await expect(page.getByTestId("matrix-view")).toBeVisible();
     await expect(page.getByTestId("cell-auth-nextjs-claude-docs")).toBeVisible();
-    await expect(page.locator(".kpi-row")).toContainText("Overall pass rate");
+    await expect(page.locator(".kpi-row")).toContainText("Overall official passes/scored");
   });
 
   test("report + compare also work offline (inline index)", async ({ page }) => {

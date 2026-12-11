@@ -1,3 +1,12 @@
+/** Official passed/scored trial count; no scored trials are shown as unavailable. */
+export function fmtPassCount(passed: number, scored: number): string {
+  return scored === 0 ? "—" : `${passed}/${scored}`;
+}
+
+export function fmtScore(score: number | null): string {
+  return score === null ? "—" : `${Number((score * 100).toFixed(1))}%`;
+}
+
 /**
  * 148074667 → "148.1M", 2200000 → "2.2M", 512000 → "512k", 40900 → "40.9k", 512 → "512";
  * null → "—" (unavailable, never 0). A whole-number k/M drops its ".0".

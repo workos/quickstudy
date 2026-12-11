@@ -15,6 +15,7 @@ import { OutcomeBadges, StatBadge, displayStatus, statusTone } from "../componen
 import { AttemptSurfaceUsage } from "../components/SurfaceUsage.tsx";
 import { TranscriptViewer } from "../components/TranscriptViewer.tsx";
 import { DataError, loadRun, loadTextAsset } from "../data.ts";
+import { fmtPassCount, fmtScore } from "../format.ts";
 import { useAsync } from "../hooks.ts";
 import { links } from "../router.ts";
 
@@ -89,6 +90,39 @@ export function AttemptView({ runId, attemptId, artifact, lines }: AttemptViewPr
               )}
             </span>
           ))}
+        </div>
+      )}
+      {attempt.scoring && (
+        <div className="card">
+          <div className="head">
+            <h3>
+              {attempt.scoring.score !== null && <><span data-testid="attempt-weighted-score">{fmtScore(attempt.scoring.score)}</span> </>}
+              Weighted score · {attempt.scoring.rubric}
+            </h3>
+          </div>
+          <div className="body">
+            <p>
+              Official passes/scored{" "}
+              <strong data-testid="attempt-official-pass">
+                {fmtPassCount(attempt.passed === true ? 1 : 0, attempt.status === "completed" ? 1 : 0)}
+              </strong>
+            </p>
+            {attempt.scoring.score === null ? <p>Unscored · {attempt.scoring.reason}</p> : (
+              <>
+                <p>Rubric {attempt.scoring.passed ? "pass" : "fail"} · threshold {attempt.scoring.threshold * 100}%</p>
+                {attempt.scoring.failedRequired.length > 0 && <p>Required checks failed · {attempt.scoring.failedRequired.join(", ")}</p>}
+                <table className="data">
+                  <thead><tr><th>Dimension</th><th>Score</th><th>Weight</th><th>Contribution</th></tr></thead>
+                  <tbody>{attempt.scoring.dimensions.map((dimension) => (
+                    <tr key={dimension.id} title={dimension.checks.join(", ")}>
+                      <td>{dimension.id}</td><td>{(dimension.score * 100).toFixed(1)}%</td>
+                      <td>{dimension.weight}</td><td>{(dimension.contribution * 100).toFixed(1)} pp</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </>
+            )}
+          </div>
         </div>
       )}
       <AttemptSurfaceUsage treatment={attempt.treatment} usage={attempt.surface_usage} />
